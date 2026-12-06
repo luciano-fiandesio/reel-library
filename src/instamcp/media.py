@@ -25,7 +25,11 @@ class MediaBundle:
 
 
 def fetch(url: str, workdir: Path, settings: Settings) -> MediaBundle:
-    """Download the reel with yt-dlp and collect its metadata."""
+    """Download the reel with yt-dlp and collect its metadata.
+
+    Photo posts (single image or carousel) have no video: their images are downloaded instead and
+    returned as frames, so the vision model can read them like a reel's keyframes.
+    """
     import yt_dlp
 
     workdir.mkdir(parents=True, exist_ok=True)
@@ -36,25 +40,59 @@ def fetch(url: str, workdir: Path, settings: Settings) -> MediaBundle:
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
+        "ignore_no_formats_error": True,  # photo posts: keep the metadata instead of failing
     }
     if settings.cookies_file:
         opts["cookiefile"] = settings.cookies_file
     elif settings.cookies_from_browser:
         opts["cookiesfrombrowser"] = (settings.cookies_from_browser,)
 
+    frames: list[bytes] = []
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-    if info.get("_type") == "playlist" and info.get("entries"):  # carousel posts
-        info = next((e for e in info["entries"] if e), info)
+        info = ydl.extract_info(url, download=False)
+        entries = [e for e in (info.get("entries") or []) if e] or [info]  # carousel posts
+        item = next((e for e in entries if e.get("formats")), None)
+        if item:
+            ydl.process_ie_result(item, download=True)
+        else:
+            item = entries[0]
+            for e in entries[: max(1, settings.num_frames)]:
+                img = _largest_image(e)
+                if img:
+                    frames.append(_to_jpeg(ydl.urlopen(img).read()))
 
     video = next((p for p in workdir.glob("video.*") if p.suffix in (".mp4", ".mkv", ".webm", ".mov")), None)
+    if not video and not frames:
+        raise RuntimeError("This post has no video or images that could be downloaded")
     return MediaBundle(
-        caption=info.get("description") or info.get("title"),
+        caption=info.get("description") or item.get("description") or info.get("title"),
         uploader=info.get("uploader") or info.get("channel") or info.get("uploader_id"),
-        duration=info.get("duration"),
-        thumbnail_url=info.get("thumbnail"),
+        duration=item.get("duration"),
+        thumbnail_url=item.get("thumbnail") or info.get("thumbnail"),
         video_path=video,
+        frames=frames,
     )
+
+
+def _largest_image(entry: dict) -> str | None:
+    thumbs = [t for t in entry.get("thumbnails") or [] if t.get("url")]
+    if not thumbs:
+        return entry.get("thumbnail")
+    return max(thumbs, key=lambda t: (t.get("width") or 0) * (t.get("height") or 0))["url"]
+
+
+def _to_jpeg(data: bytes) -> bytes:
+    """Re-encode an image as a JPEG at most 768px wide, like the video keyframes."""
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg is not installed (brew install ffmpeg)")
+    out = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale='min(768,iw)':-2",
+         "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],
+        input=data, capture_output=True, timeout=60,
+    )
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError(f"Could not read a post image: {out.stderr.decode(errors='replace')[:200]}")
+    return out.stdout
 
 
 def extract_frames(video: Path, count: int, duration: float | None) -> list[bytes]:

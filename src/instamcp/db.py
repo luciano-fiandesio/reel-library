@@ -115,18 +115,20 @@ def canonical_url(shortcode: str, kind: str) -> str:
 
 # ---------------------------------------------------------------- writes
 
-def upsert_reel(conn, url: str, username: str | None = None, saved_at: int | None = None) -> str | None:
+def upsert_reel(conn, url: str, username: str | None = None, saved_at: int | None = None,
+                caption: str | None = None) -> str | None:
     parsed = parse_instagram_url(url)
     if not parsed:
         return None
     code, kind = parsed
     conn.execute(
-        """INSERT INTO reels (id, url, media_kind, username, saved_at, added_at)
-           VALUES (?, ?, ?, ?, ?, ?)
+        """INSERT INTO reels (id, url, media_kind, username, saved_at, added_at, caption)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              username = COALESCE(reels.username, excluded.username),
-             saved_at = COALESCE(reels.saved_at, excluded.saved_at)""",
-        (code, canonical_url(code, kind), kind, username, saved_at, int(time.time())),
+             saved_at = COALESCE(reels.saved_at, excluded.saved_at),
+             caption = COALESCE(reels.caption, excluded.caption)""",
+        (code, canonical_url(code, kind), kind, username, saved_at, int(time.time()), caption or None),
     )
     return code
 

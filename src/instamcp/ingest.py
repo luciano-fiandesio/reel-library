@@ -96,6 +96,10 @@ def import_export(conn, path: str | Path) -> dict[str, Any]:
 
     for name, data in _iter_json_files(path):
         stats["files"].append(name)
+        if isinstance(data, list):
+            # Newer exports put the entries at the top level instead of under
+            # "saved_saved_media" / "saved_saved_collections"; route by file name.
+            data = {Path(name).name: data}
         if not isinstance(data, dict):
             continue
         for key, entries in data.items():
@@ -115,7 +119,24 @@ def import_export(conn, path: str | Path) -> dict[str, Any]:
             "(Accounts Center → Your information and permissions → Download your information) and "
             "point this at the unzipped folder or the .zip."
         )
+    if not stats["reels_seen"] and not stats["collections"]:
+        raise ValueError(
+            f"Read {', '.join(Path(f).name for f in stats['files'])} but found no saved posts in it. "
+            "Make sure the export was requested in JSON format."
+        )
     return stats
+
+
+def _owner_username(entry: dict) -> str | None:
+    """Newer exports nest the author as label_values → {"title": "Owner", "dict": [{"dict": [...Username...]}]}."""
+    for lv in entry.get("label_values") or []:
+        if not (isinstance(lv, dict) and lv.get("title") == "Owner"):
+            continue
+        for owner in lv.get("dict") or []:
+            for f in (owner.get("dict") or []) if isinstance(owner, dict) else []:
+                if isinstance(f, dict) and f.get("label") == "Username" and f.get("value"):
+                    return f["value"]
+    return None
 
 
 def _import_saved(conn, entries: list, stats: dict) -> None:
@@ -126,7 +147,9 @@ def _import_saved(conn, entries: list, stats: dict) -> None:
         if not href:
             continue
         fields = _fields(entry)
-        code = db.upsert_reel(conn, href, username=_fix(entry.get("title")), saved_at=_find_ts(fields, entry))
+        username = _fix(entry.get("title") or _owner_username(entry))
+        caption = _fix((fields.get("Caption") or {}).get("value"))
+        code = db.upsert_reel(conn, href, username=username, saved_at=_find_ts(fields, entry), caption=caption)
         if code:
             stats["reels_seen"] += 1
 
