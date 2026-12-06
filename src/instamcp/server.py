@@ -55,11 +55,13 @@ def add_reel(url: str, collection: str | None = None) -> dict:
 
 
 @mcp.tool()
-async def sync_saved_from_instagram(username: str, limit: int = 200, session_file: str | None = None) -> dict:
-    """Pull saved posts directly from Instagram using an existing instaloader login session
-    (create one in a terminal with `instaloader -l USERNAME`). Collections are not available this
-    way; use import_instagram_export for those."""
-    return await anyio.to_thread.run_sync(lambda: ingest.live_sync(conn, username, session_file, limit))
+async def sync_saved_from_instagram() -> dict:
+    """Add posts saved on Instagram since the last import or sync, using the Instagram login from the
+    app's Settings. Reads newest first and stops at posts already in the library. New posts are added
+    as pending; run analyze_reels afterwards to summarize them."""
+    from . import sync
+    out = await anyio.to_thread.run_sync(lambda: sync.sync_once(conn))
+    return {k: v for k, v in out.items() if k != "new_ids"} | {"new": out["new_ids"]}
 
 
 # ------------------------------------------------------------------ analysis

@@ -157,6 +157,20 @@ export type ImportResult = {
   queued?: number;
 };
 
+export type SyncStatus = {
+  enabled: boolean;
+  interval_hours: number;
+  auto_analyze: boolean;
+  running: boolean;
+  halted: boolean;
+  last_run: number | null;
+  next_run: number | null;
+  last_error: string | null;
+  last_result: { added: number; pages: number; seen: number; queued?: number; collections_named: string[] } | null;
+};
+
+export type CollectionInfo = { name: string; from_instagram: boolean; reels: number };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -234,4 +248,11 @@ export const api = {
     return request<Settings>("/api/settings/cookies", { method: "POST", body: fd });
   },
   clearInstagram: () => request<Settings>("/api/settings/instagram", { method: "DELETE" }),
+  syncStatus: () => request<SyncStatus>("/api/sync"),
+  updateSync: (body: Partial<Pick<SyncStatus, "enabled" | "interval_hours" | "auto_analyze">>) =>
+    request<SyncStatus>("/api/sync", json("PUT", body)),
+  runSync: () => request<SyncStatus>("/api/sync/run", { method: "POST" }),
+  collections: () => request<CollectionInfo[]>("/api/collections"),
+  renameCollection: (name: string, newName: string) =>
+    request<{ name: string }>(`/api/collections/${encodeURIComponent(name)}`, json("PUT", { name: newName })),
 };

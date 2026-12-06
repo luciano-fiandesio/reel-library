@@ -4,7 +4,7 @@ Three sources:
   1. The official Instagram data export ("Download your information", JSON format).
      Contains every saved post plus your saved *collections*. This is the recommended path.
   2. Single URLs added by hand (add_reel).
-  3. Optional live sync through an instaloader session (pip extra `live`).
+  3. Automatic sync of new saves straight from Instagram (sync.py).
 """
 
 from __future__ import annotations
@@ -191,6 +191,9 @@ def _import_collections(conn, entries: list, stats: dict) -> None:
 
 
 def add_url(conn, url: str, collection: str | None = None) -> str:
+    parsed = db.parse_instagram_url(url)
+    if parsed:
+        db.forget_deleted(conn, parsed[0])  # adding by hand is a clear "I want this back"
     code = db.upsert_reel(conn, url)
     if not code:
         raise ValueError(f"Not an Instagram post/reel URL: {url}")
@@ -198,34 +201,3 @@ def add_url(conn, url: str, collection: str | None = None) -> str:
         db.add_to_collection(conn, code, collection)
     conn.commit()
     return code
-
-
-def live_sync(conn, username: str, session_file: str | None = None, limit: int | None = None) -> dict:
-    """Pull saved posts directly using an instaloader session (created with `instaloader -l USERNAME`).
-
-    Note: Instagram does not expose collection membership here; use the data export for collections.
-    """
-    try:
-        import instaloader
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("Live sync needs the 'live' extra: uv sync --extra live") from e
-
-    L = instaloader.Instaloader(download_pictures=False, download_videos=False, save_metadata=False)
-    L.load_session_from_file(username, session_file)
-    profile = instaloader.Profile.own_profile(L.context)
-    added = 0
-    for i, post in enumerate(profile.get_saved_posts()):
-        if limit and i >= limit:
-            break
-        kind = "reel" if post.is_video else "p"
-        code = db.upsert_reel(
-            conn, f"https://www.instagram.com/{kind}/{post.shortcode}/",
-            username=post.owner_username, saved_at=None,
-        )
-        if code:
-            conn.execute(
-                "UPDATE reels SET caption = COALESCE(caption, ?) WHERE id = ?", (post.caption, code)
-            )
-            added += 1
-    conn.commit()
-    return {"synced": added}

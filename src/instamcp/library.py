@@ -203,6 +203,7 @@ def delete_reel(conn, reel: str, thumbs_dir: Path | None = None) -> None:
     rid = resolve_id(reel)
     conn.execute("DELETE FROM reels_fts WHERE reel_id = ?", (rid,))
     conn.execute("DELETE FROM reels WHERE id = ?", (rid,))
+    db.mark_deleted(conn, rid)  # so a later import or sync doesn't bring it back
     conn.commit()
     if thumbs_dir:
         (thumbs_dir / f"{rid}.jpg").unlink(missing_ok=True)
