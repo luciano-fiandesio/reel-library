@@ -127,6 +127,23 @@ newer export later only adds new reels.
 
 You can also add single reels by URL on the *Add & analyze* page.
 
+### Importing new saves automatically
+
+After the first import, **Settings → Automatic import** can keep the library up to date on its own. It
+checks your saved posts every few days (your choice, every 2 days by default), adds the new ones and,
+if you like, analyses them right away. **Sync now** runs a check on demand.
+
+- It uses the Instagram login from Settings (a pasted `sessionid` or a `cookies.txt`), never a password.
+  If Instagram stops accepting it, automatic checks pause and the card says so until you connect again.
+- It reads your saves newest first and stops at posts already in the library, so a check is usually a
+  single request, about what your browser does when you open your Saved tab. This isn't an official
+  Instagram API: keep the interval long, and use it at your own risk.
+- Posts you delete from the library are remembered, so neither the sync nor a later export import adds
+  them back. Adding one by URL brings it back.
+- Instagram only gives collection *ids*, not names. Import `saved_collections.json` from your export
+  once and the sync works out which id is which collection; a collection it can't name shows up as
+  "Unnamed collection …" and can be renamed in the same card.
+
 ## AI engines
 
 Settings → **AI engines** holds any number of engines. The **primary** analyzes every reel; if it fails
@@ -215,7 +232,7 @@ Then ask things like:
 | `import_instagram_export` | Import an export zip/folder/json (path as seen by the server) |
 | `add_reel` | Add a single URL |
 | `move_to_collection` | File a reel into a local collection |
-| `sync_saved_from_instagram` | Optional live sync via instaloader (local install only) |
+| `sync_saved_from_instagram` | Add posts saved on Instagram since the last import or sync (uses the login from Settings) |
 | `library_analytics` | Saves per month, category/type/purpose mix, actionable and revisit stats, per-collection stats |
 | `ask_reels` | Ask a yes/no, choice or scale question across reels with Laya; reels ranked by the answer |
 
@@ -235,7 +252,7 @@ uv run instamcp web            # UI + API + MCP on http://127.0.0.1:8080
 For UI work, run `uv run instamcp web` plus `cd web && npm run dev` (Vite on :5173, proxied to :8080).
 
 Other commands: `instamcp serve` (MCP over stdio for Claude Desktop/Code), `instamcp import <zip>`,
-`instamcp add <url>`, `instamcp analyze --limit 50`, `instamcp stats`. Outside Docker, the default data
+`instamcp add <url>`, `instamcp sync`, `instamcp analyze --limit 50`, `instamcp stats`. Outside Docker, the default data
 folder is `~/.instamcp`, and `INSTAMCP_COOKIES_FROM_BROWSER=chrome` can borrow your Chrome login instead
 of a pasted cookie.
 

@@ -24,9 +24,7 @@ def main(argv: list[str] | None = None) -> None:
     an.add_argument("--collection")
     an.add_argument("--retry-failed", action="store_true")
     an.add_argument("ids", nargs="*", help="Specific reel ids/URLs to (re)analyze")
-    sync = sub.add_parser("sync", help="Live-sync saved posts via an instaloader session")
-    sync.add_argument("username")
-    sync.add_argument("--limit", type=int, default=200)
+    sub.add_parser("sync", help="Add posts saved on Instagram since the last import or sync")
     sub.add_parser("stats", help="Print the library overview")
     args = p.parse_args(argv)
 
@@ -50,7 +48,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "add":
         out = {"id": ingest.add_url(conn, args.url, args.collection)}
     elif args.cmd == "sync":
-        out = ingest.live_sync(conn, args.username, limit=args.limit)
+        from .sync import sync_once
+        out = sync_once(conn, settings)
     elif args.cmd == "analyze":
         ids = [db.parse_instagram_url(i)[0] if db.parse_instagram_url(i) else i for i in args.ids] or \
             pipeline.pending_ids(conn, args.limit, args.retry_failed, args.collection)

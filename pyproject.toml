@@ -21,8 +21,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Live sync of saved posts straight from your account (needs an instaloader session).
-live = ["instaloader>=4.10"]
 # Laya: fast local decision model for signals, analytics and "ask your library" (pulls in PyTorch).
 decisions = ["laya>=0.4.12", "torch>=2.0"]  # torch listed so [tool.uv.sources] can pick the CPU build
 semantic = [

@@ -78,6 +78,11 @@ CREATE TABLE IF NOT EXISTS decisions (     -- Laya decision signals per reel
 );
 CREATE INDEX IF NOT EXISTS decisions_qid ON decisions(qid, answer);
 
+CREATE TABLE IF NOT EXISTS deleted_reels (  -- deleted by the user: imports and syncs skip these
+    id         TEXT PRIMARY KEY,
+    deleted_at INTEGER
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS reels_fts USING fts5(
     reel_id UNINDEXED, title, summary, caption, transcript, tags, resources, collections,
     tokenize = 'porter unicode61'
@@ -94,7 +99,17 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 10000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn) -> None:
+    """Additive changes to databases created by older versions."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(collections)")}
+    if "ig_id" not in cols:  # Instagram's id for the collection, learned by the sync
+        conn.execute("ALTER TABLE collections ADD COLUMN ig_id TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS collections_ig_id ON collections(ig_id) WHERE ig_id IS NOT NULL")
+    conn.commit()
 
 
 SHORTCODE_RE = re.compile(r"instagram\.com/(?:[\w.]+/)?(reel|reels|p|tv)/([A-Za-z0-9_-]+)")
@@ -117,10 +132,14 @@ def canonical_url(shortcode: str, kind: str) -> str:
 
 def upsert_reel(conn, url: str, username: str | None = None, saved_at: int | None = None,
                 caption: str | None = None) -> str | None:
+    """Add a post (or fill in missing fields). Returns its id, or None for a non-Instagram URL or a
+    post the user deleted (see forget_deleted to bring one back)."""
     parsed = parse_instagram_url(url)
     if not parsed:
         return None
     code, kind = parsed
+    if is_deleted(conn, code):
+        return None
     conn.execute(
         """INSERT INTO reels (id, url, media_kind, username, saved_at, added_at, caption)
            VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -131,6 +150,56 @@ def upsert_reel(conn, url: str, username: str | None = None, saved_at: int | Non
         (code, canonical_url(code, kind), kind, username, saved_at, int(time.time()), caption or None),
     )
     return code
+
+
+def is_deleted(conn, reel_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM deleted_reels WHERE id = ?", (reel_id,)).fetchone() is not None
+
+
+def mark_deleted(conn, reel_id: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO deleted_reels (id, deleted_at) VALUES (?, ?)", (reel_id, int(time.time())))
+
+
+def forget_deleted(conn, reel_id: str) -> None:
+    conn.execute("DELETE FROM deleted_reels WHERE id = ?", (reel_id,))
+
+
+def collection_by_ig_id(conn, ig_id: str) -> str | None:
+    row = conn.execute("SELECT name FROM collections WHERE ig_id = ?", (ig_id,)).fetchone()
+    return row["name"] if row else None
+
+
+def set_collection_ig_id(conn, name: str, ig_id: str, created_at: int | None = None) -> None:
+    """Create the collection if needed and record Instagram's id for it."""
+    conn.execute("INSERT INTO collections (name, created_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING",
+                 (name, created_at))
+    conn.execute("UPDATE collections SET ig_id = ? WHERE name = ?", (ig_id, name))
+
+
+def rename_collection(conn, old: str, new: str) -> str:
+    """Rename a collection. Renaming onto an existing name merges the two (posts and Instagram id)."""
+    new = new.strip()
+    if not new:
+        raise ValueError("Collection name is empty")
+    src = conn.execute("SELECT id, ig_id FROM collections WHERE name = ? COLLATE NOCASE", (old,)).fetchone()
+    if not src:
+        raise KeyError(f"No collection named {old}")
+    dst = conn.execute("SELECT id, ig_id FROM collections WHERE name = ? COLLATE NOCASE", (new,)).fetchone()
+    reel_ids = [r[0] for r in conn.execute("SELECT reel_id FROM reel_collections WHERE collection_id = ?", (src["id"],))]
+    if dst and dst["id"] != src["id"]:
+        if src["ig_id"] and dst["ig_id"] and src["ig_id"] != dst["ig_id"]:
+            raise ValueError(f"“{old}” and “{new}” are different Instagram collections")
+        conn.execute("""INSERT OR IGNORE INTO reel_collections (reel_id, collection_id, added_at)
+                        SELECT reel_id, ?, added_at FROM reel_collections WHERE collection_id = ?""",
+                     (dst["id"], src["id"]))
+        conn.execute("DELETE FROM collections WHERE id = ?", (src["id"],))
+        if src["ig_id"] and not dst["ig_id"]:
+            conn.execute("UPDATE collections SET ig_id = ? WHERE id = ?", (src["ig_id"], dst["id"]))
+    else:
+        conn.execute("UPDATE collections SET name = ? WHERE id = ?", (new, src["id"]))
+    for rid in reel_ids:
+        reindex(conn, rid)
+    return new
 
 
 def add_to_collection(conn, reel_id: str, name: str, added_at: int | None = None,

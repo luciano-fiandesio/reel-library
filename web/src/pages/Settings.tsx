@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../App";
 import EnginesCard from "../components/EnginesCard";
+import SyncCard from "../components/SyncCard";
 
 export default function SettingsPage() {
   const { settings, setSettings, toast } = useApp();
@@ -77,6 +78,8 @@ export default function SettingsPage() {
           }} />
         </div>
       </section>
+
+      <SyncCard loggedIn={settings.instagram_login} />
 
       <section className="card">
         <h2><SlidersHorizontal size={19} /> Video analysis</h2>

@@ -21,6 +21,7 @@ from .config import (cookies_path, load_settings, public_settings, save_override
                      write_session_cookie)
 from .jobs import jobs
 from .server import mcp
+from .sync import syncer
 
 log = logging.getLogger("instamcp.web")
 
@@ -30,6 +31,7 @@ mcp_app = mcp.streamable_http_app(streamable_http_path="/mcp", host="0.0.0.0")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     jobs.start()
+    syncer.start()
     async with mcp_app.router.lifespan_context(mcp_app):
         yield
 
@@ -402,6 +404,7 @@ def set_instagram_session(body: SessionBody):
     if len(body.sessionid.strip()) < 10:
         raise ValueError("That doesn't look like an Instagram sessionid cookie value.")
     write_session_cookie(body.sessionid)
+    syncer.login_updated()
     return get_settings()
 
 
@@ -412,6 +415,7 @@ def upload_cookies(file: UploadFile = File(...)):
         raise ValueError("This cookies.txt has no instagram.com cookies.")
     cookies_path().write_bytes(data)
     cookies_path().chmod(0o600)
+    syncer.login_updated()
     return get_settings()
 
 
@@ -419,6 +423,47 @@ def upload_cookies(file: UploadFile = File(...)):
 def clear_instagram_session():
     cookies_path().unlink(missing_ok=True)
     return get_settings()
+
+
+# ------------------------------------------------------------------ automatic import
+
+class SyncBody(BaseModel):
+    enabled: bool | None = None
+    interval_hours: int | None = None
+    auto_analyze: bool | None = None
+
+
+@app.get("/api/sync")
+def sync_status():
+    return syncer.status()
+
+
+@app.put("/api/sync")
+def update_sync(body: SyncBody):
+    return syncer.update(body.enabled, body.interval_hours, body.auto_analyze)
+
+
+@app.post("/api/sync/run")
+def run_sync_now():
+    return syncer.run_now()
+
+
+class RenameBody(BaseModel):
+    name: str
+
+
+@app.get("/api/collections")
+def list_collections(conn=Depends(get_conn)):
+    return [{"name": r["name"], "from_instagram": bool(r["ig_id"]), "reels": r["n"]} for r in conn.execute(
+        """SELECT c.name, c.ig_id, COUNT(rc.reel_id) n FROM collections c
+           LEFT JOIN reel_collections rc ON rc.collection_id = c.id GROUP BY c.id ORDER BY c.name""")]
+
+
+@app.put("/api/collections/{name}")
+def rename_collection(name: str, body: RenameBody, conn=Depends(get_conn)):
+    new = db.rename_collection(conn, name, body.name)
+    conn.commit()
+    return {"name": new}
 
 
 # ------------------------------------------------------------------ MCP + UI
